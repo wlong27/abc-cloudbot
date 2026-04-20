@@ -2,9 +2,13 @@ import { EC2Client, DescribeInstancesCommand, DescribeSecurityGroupsCommand } fr
 import { IAMClient, ListAccountAliasesCommand } from '@aws-sdk/client-iam'
 import type { AWSCredentials, EC2Instance, SecurityGroup, AWSEnvironmentRecord } from '@/types'
 
+function getRegion(creds: AWSCredentials): string {
+  return creds.region ?? process.env.AWS_REGION ?? 'ap-southeast-1'
+}
+
 function makeEC2Client(creds: AWSCredentials): EC2Client {
   return new EC2Client({
-    region: process.env.AWS_REGION ?? 'ap-southeast-1',
+    region: getRegion(creds),
     credentials: {
       accessKeyId: creds.accessKeyId,
       secretAccessKey: creds.secretAccessKey,
@@ -73,7 +77,7 @@ export function instancesToLLMFormat(instances: EC2Instance[]): AWSEnvironmentRe
 
 export async function getAccountAlias(creds: AWSCredentials): Promise<string | null> {
   const iam = new IAMClient({
-    region: process.env.AWS_REGION ?? 'ap-southeast-1',
+    region: getRegion(creds),
     credentials: {
       accessKeyId: creds.accessKeyId,
       secretAccessKey: creds.secretAccessKey,

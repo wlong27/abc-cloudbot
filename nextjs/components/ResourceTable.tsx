@@ -39,15 +39,19 @@ export default function ResourceTable({ title, data, defaultExpanded = false }: 
               </tr>
             </thead>
             <tbody>
-              {data.map((row, i) => (
-                <tr key={i} className={i % 2 === 0 ? 'bg-gray-850' : 'bg-gray-800'}>
+              {data.map((row, i) => {
+                // Use a stable key: first column value + index to avoid collisions
+                const stableKey = `${String(row[columns[0]] ?? '')}-${i}`
+                return (
+                <tr key={stableKey} className={i % 2 === 0 ? 'bg-gray-850' : 'bg-gray-800'}>
                   {columns.map(col => (
                     <td key={col} className="px-3 py-2 text-gray-300 border-b border-gray-700/50 max-w-xs truncate" title={String(row[col] ?? '')}>
                       {String(row[col] ?? '')}
                     </td>
                   ))}
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

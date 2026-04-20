@@ -1,5 +1,5 @@
 import OpenAI from 'openai'
-import type { AgentEvent, EC2Control, ComplianceRecord, AWSEnvironmentRecord } from '@/types'
+import type { AgentEvent } from '@/types'
 
 type StreamCallback = (event: AgentEvent) => void
 
@@ -36,24 +36,18 @@ async function runAgent(
   return full
 }
 
+export interface CrewContext {
+  controlsContext: string
+  complianceContext: string
+  envContext: string
+}
+
 export async function runSecurityCrew(
-  controls: EC2Control[],
-  compliance: ComplianceRecord[],
-  environment: AWSEnvironmentRecord[],
+  ctx: CrewContext,
   apiKey: string,
   onEvent: StreamCallback
 ): Promise<void> {
   const openai = new OpenAI({ apiKey })
-
-  const controlsStr = controls.slice(0, 30).map(c =>
-    `[${c.control_id}] Severity: ${c.severity}\n${c.description}\nRemediation: ${c.remediation}`
-  ).join('\n---\n')
-
-  const complianceStr = compliance.map(r =>
-    `${r['Resource Type']} ${r['Resource ID']} (${r['Resource Name']}): ${r['Compliance Status']} — ${r['Rule Name']} [IM8: ${r['IM8 Clauses']}]`
-  ).join('\n')
-
-  const envStr = environment.map(e => e.content).join('\n')
 
   // Agent 1: Security Architect
   onEvent({ agent: 'security_architect', content: '' })
@@ -63,7 +57,7 @@ export async function runSecurityCrew(
     'Summarize AWS security controls and the risks. Ensure that AWS cloud resources are secure by default.',
     'You are skilled in identifying security risks and gaps in AWS cloud resources.',
     'Analyze the security controls and summarize the security mitigation required. Identify and propose changes to the AWS cloud resources.',
-    controlsStr,
+    ctx.controlsContext,
     text => onEvent({ agent: 'security_architect', content: text })
   )
 
@@ -75,20 +69,25 @@ export async function runSecurityCrew(
     'Identify and flag out non-compliant AWS resources in accordance to IM8 clauses.',
     'Equipped with analytical prowess, you analyze reports and identify AWS resources that are non-compliant.',
     'Compile an audit report listing the non-compliant AWS cloud resources according to IM8 clauses.',
-    complianceStr,
+    ctx.complianceContext,
     text => onEvent({ agent: 'im8_auditor', content: text })
   )
 
-  // Agent 3: Cloud Engineer
+  // Agent 3: Cloud Engineer — gets outputs from both prior agents + raw env context
   onEvent({ agent: 'cloud_engineer', content: '' })
-  const combinedContext = `Security Analysis:\n${securityOutput}\n\nAudit Report:\n${auditOutput}\n\nAWS Environment:\n${envStr}`
+  const engineerContext = [
+    `Security Analysis:\n${securityOutput}`,
+    `Audit Report:\n${auditOutput}`,
+    `AWS Environment:\n${ctx.envContext}`,
+  ].join('\n\n')
+
   await runAgent(
     openai,
     'AWS Cloud Engineer',
     'List down detailed steps to change the AWS resources setup and configuration.',
     'Equipped with great operation and administration skills, you are good in configuring AWS resources.',
     'Using the audit report and security analysis, create a remediation plan addressing all non-compliant AWS resources. Each resource must have mitigation steps. Output as markdown.',
-    combinedContext,
+    engineerContext,
     text => onEvent({ agent: 'cloud_engineer', content: text })
   )
 

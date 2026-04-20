@@ -13,11 +13,13 @@ function toRecords(arr: any[]): Record<string, unknown>[] {
 
 export async function POST(req: NextRequest) {
   try {
-    const body: EmbedRequest & { apiKey: string; reset?: boolean } = await req.json()
+    const body: EmbedRequest & { apiKey: string; reset?: boolean; clearOnly?: boolean } = await req.json()
+
+    if (body.reset || body.clearOnly) clearStore()
+    if (body.clearOnly) return NextResponse.json({ count: 0 })
+
     const apiKey = body.apiKey || process.env.OPENAI_API_KEY
     if (!apiKey) return NextResponse.json({ error: 'Missing OpenAI API key' }, { status: 400 })
-
-    if (body.reset) clearStore()
 
     if (body.type === 'mock') {
       const dataDir = join(process.cwd(), 'public/data')

@@ -1,27 +1,17 @@
-import { createHmac, timingSafeEqual } from 'crypto'
+import { timingSafeEqual, randomBytes, createHash } from 'crypto'
 import { cookies } from 'next/headers'
 
 const SESSION_COOKIE = 'cloudbot_auth'
 const SESSION_VALUE = 'authenticated'
 
-export function verifyPassword(input: string): boolean {
-  const password = process.env.CLOUDBOT_PASSWORD
-  if (!password) return true
-  const a = Buffer.from(createHmac('sha256', password).update(input).digest('hex'))
-  const b = Buffer.from(createHmac('sha256', password).update(password).digest('hex'))
-  return timingSafeEqual(
-    Buffer.from(a.toString()),
-    Buffer.from(b.toString())
-  )
-}
-
 export function verifyPasswordDirect(input: string): boolean {
   const password = process.env.CLOUDBOT_PASSWORD
   if (!password) return true
   try {
-    const inputBuf = Buffer.from(input.padEnd(64))
-    const correctBuf = Buffer.from(password.padEnd(64))
-    return timingSafeEqual(inputBuf.slice(0, 64), correctBuf.slice(0, 64)) && input === password
+    // Hash both to equal length, then compare with timing-safe equality
+    const inputHash = createHash('sha256').update(input).digest()
+    const correctHash = createHash('sha256').update(password).digest()
+    return timingSafeEqual(inputHash, correctHash)
   } catch {
     return false
   }
@@ -38,3 +28,8 @@ export function getSessionCookieValue(): string {
 }
 
 export const SESSION_COOKIE_NAME = SESSION_COOKIE
+
+// Kept for potential future use (e.g. signed session tokens)
+export function generateToken(): string {
+  return randomBytes(32).toString('hex')
+}

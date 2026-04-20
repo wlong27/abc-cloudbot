@@ -65,6 +65,7 @@ export interface AWSCredentials {
   accessKeyId: string
   secretAccessKey: string
   sessionToken: string
+  region?: string
 }
 
 export interface EmbedRequest {
