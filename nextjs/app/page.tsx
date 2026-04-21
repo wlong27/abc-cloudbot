@@ -7,15 +7,24 @@ import ChatInterface from '@/components/ChatInterface'
 import AgentRecommendations from '@/components/AgentRecommendations'
 import ComplianceDashboard from '@/components/visualization/ComplianceDashboard'
 import SeverityBreakdown from '@/components/visualization/SeverityBreakdown'
+import { Database, Trash2 } from 'lucide-react'
 import type { EC2Control, ComplianceRecord, AWSEnvironmentRecord, AWSCredentials, EC2Instance } from '@/types'
 
-// React Flow requires browser APIs — load client-side only
 const ResourceTopologyGraph = dynamic(
   () => import('@/components/visualization/ResourceTopologyGraph'),
   { ssr: false }
 )
 
 const DISCLAIMER = `IMPORTANT NOTICE: This web application is a proof-of-concept prototype. The information provided here is NOT intended for actual usage and should not be relied upon for making any decisions. The LLM may generate inaccurate or incorrect information. Always consult with qualified professionals for accurate and personalized advice.`
+
+const AWS_REGIONS = [
+  { value: 'ap-southeast-1', label: 'AP Southeast 1 (Singapore)' },
+  { value: 'ap-southeast-2', label: 'AP Southeast 2 (Sydney)' },
+  { value: 'ap-northeast-1', label: 'AP Northeast 1 (Tokyo)' },
+  { value: 'us-east-1', label: 'US East 1 (N. Virginia)' },
+  { value: 'us-west-2', label: 'US West 2 (Oregon)' },
+  { value: 'eu-west-1', label: 'EU West 1 (Ireland)' },
+]
 
 type VisTab = 'compliance' | 'topology' | 'severity'
 
@@ -24,11 +33,13 @@ export default function HomePage() {
   const [awsAccessKeyId, setAwsAccessKeyId] = useState('')
   const [awsSecretAccessKey, setAwsSecretAccessKey] = useState('')
   const [awsSessionToken, setAwsSessionToken] = useState('')
+  const [awsRegion, setAwsRegion] = useState('ap-southeast-1')
 
   const [controls, setControls] = useState<EC2Control[]>([])
   const [compliance, setCompliance] = useState<ComplianceRecord[]>([])
   const [environment, setEnvironment] = useState<AWSEnvironmentRecord[]>([])
-  const [liveInstances] = useState<EC2Instance[]>([])
+  const [liveInstances, setLiveInstances] = useState<EC2Instance[]>([])
+  const [embeddedCount, setEmbeddedCount] = useState(0)
   const [dataLoaded, setDataLoaded] = useState(false)
 
   const [disclaimerOpen, setDisclaimerOpen] = useState(false)
@@ -38,32 +49,47 @@ export default function HomePage() {
     accessKeyId: awsAccessKeyId,
     secretAccessKey: awsSecretAccessKey,
     sessionToken: awsSessionToken,
+    region: awsRegion,
   }
 
   function handleDataLoaded(data: {
     controls: EC2Control[]
     compliance: ComplianceRecord[]
     environment: AWSEnvironmentRecord[]
+    instances?: EC2Instance[]
+    embeddedCount?: number
   }) {
     setControls(data.controls)
     setCompliance(data.compliance)
     setEnvironment(data.environment)
+    if (data.instances) setLiveInstances(data.instances)
+    if (data.embeddedCount != null) setEmbeddedCount(data.embeddedCount)
     setDataLoaded(true)
   }
 
-  // Build lightweight EC2Instance objects from environment records for topology
+  async function clearData() {
+    await fetch('/api/embed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'mock', apiKey: openAiKey, reset: true, clearOnly: true }),
+    })
+    setControls([])
+    setCompliance([])
+    setEnvironment([])
+    setLiveInstances([])
+    setEmbeddedCount(0)
+    setDataLoaded(false)
+  }
+
+  // Use structured live instances for topology if available;
+  // fall back to mock environment records (no regex parsing needed for mock data
+  // since aws_environment.json already has instanceId + content)
   const topologyInstances: EC2Instance[] = liveInstances.length > 0
     ? liveInstances
-    : environment.map(e => {
-        const sgMatches = [...e.content.matchAll(/GroupId=(\S+?)\s+(?:with\s+)?GroupName=(\S+)/g)]
-        const sgs = sgMatches.map(m => ({
-          SecurityGroupId: m[1].replace(/,$/,''),
-          SecurityGroupName: m[2].replace(/,$/,''),
-          IngressRules: [],
-          EgressRules: [],
-        }))
-        return { instanceId: e.instanceId, securityGroups: sgs }
-      })
+    : environment.map(e => ({
+        instanceId: e.instanceId,
+        securityGroups: [],
+      }))
 
   return (
     <div className="flex min-h-screen bg-gray-900">
@@ -76,6 +102,9 @@ export default function HomePage() {
         onAwsSecretAccessKeyChange={setAwsSecretAccessKey}
         awsSessionToken={awsSessionToken}
         onAwsSessionTokenChange={setAwsSessionToken}
+        awsRegion={awsRegion}
+        onAwsRegionChange={setAwsRegion}
+        regions={AWS_REGIONS}
       />
 
       <main className="ml-64 flex-1 p-6 max-w-5xl">
@@ -98,7 +127,27 @@ export default function HomePage() {
           <p className="text-yellow-400 text-sm">⚠️ For data sources classified up to OFFICIAL(CLOSED)/NON-SENSITIVE only.</p>
         </div>
 
-        <h1 className="text-2xl font-bold text-white mb-6">CloudBot</h1>
+        <div className="flex items-center justify-between mb-6">
+          <h1 className="text-2xl font-bold text-white">CloudBot</h1>
+
+          {/* Embedded data status bar */}
+          {embeddedCount > 0 && (
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 bg-green-950/40 border border-green-800/50 rounded-lg px-3 py-1.5 text-xs text-green-400">
+                <Database size={13} />
+                <span>{embeddedCount} documents in context</span>
+              </div>
+              <button
+                onClick={clearData}
+                className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-red-400 transition-colors px-2 py-1.5 rounded hover:bg-gray-800"
+                title="Clear vector store and reset data"
+              >
+                <Trash2 size={13} />
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* ── Data Sources ── */}
         <section className="mb-8">
@@ -108,7 +157,7 @@ export default function HomePage() {
           <DataSourceSelector apiKey={openAiKey} awsCreds={awsCreds} onDataLoaded={handleDataLoaded} />
         </section>
 
-        {/* ── Visualizations (shown once data is loaded) ── */}
+        {/* ── Visualizations ── */}
         {dataLoaded && (
           <section className="mb-8">
             <h2 className="text-base font-semibold text-gray-200 mb-3 pb-2 border-b border-gray-700">

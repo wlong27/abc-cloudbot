@@ -9,6 +9,9 @@ interface VectorPoint {
 // Module-level store persists across API route calls within the same Node.js process
 const store: VectorPoint[] = []
 
+const BATCH_SIZE = 100 // OpenAI embeddings API max per request
+const MAX_TEXT_CHARS = 8000
+
 function cosineSimilarity(a: number[], b: number[]): number {
   let dot = 0, normA = 0, normB = 0
   for (let i = 0; i < a.length; i++) {
@@ -16,16 +19,18 @@ function cosineSimilarity(a: number[], b: number[]): number {
     normA += a[i] * a[i]
     normB += b[i] * b[i]
   }
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB))
+  const denom = Math.sqrt(normA) * Math.sqrt(normB)
+  return denom === 0 ? 0 : dot / denom
 }
 
-async function embedText(text: string, apiKey: string): Promise<number[]> {
+async function embedBatch(texts: string[], apiKey: string): Promise<number[][]> {
   const openai = new OpenAI({ apiKey })
   const res = await openai.embeddings.create({
     model: 'text-embedding-3-small',
-    input: text.slice(0, 8000),
+    input: texts,
   })
-  return res.data[0].embedding
+  // Results are returned in order
+  return res.data.map(d => d.embedding)
 }
 
 export async function embedDocuments(
@@ -34,17 +39,25 @@ export async function embedDocuments(
   metadata: Record<string, unknown> = {},
   apiKey: string
 ): Promise<number> {
-  const points = await Promise.all(
-    items.map(async (item) => {
-      const text = String(item[keyField] ?? JSON.stringify(item))
-      const vector = await embedText(text, apiKey)
-      return {
-        id: crypto.randomUUID(),
-        vector,
-        payload: { ...item, ...metadata },
-      }
-    })
+  if (items.length === 0) return 0
+
+  const texts = items.map(item =>
+    String(item[keyField] ?? JSON.stringify(item)).slice(0, MAX_TEXT_CHARS)
   )
+
+  const allVectors: number[][] = []
+  for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+    const batch = texts.slice(i, i + BATCH_SIZE)
+    const vectors = await embedBatch(batch, apiKey)
+    allVectors.push(...vectors)
+  }
+
+  const points: VectorPoint[] = items.map((item, i) => ({
+    id: crypto.randomUUID(),
+    vector: allVectors[i],
+    payload: { ...item, ...metadata },
+  }))
+
   store.push(...points)
   return points.length
 }
@@ -55,7 +68,7 @@ export async function retrieveContext(
   limit = 5
 ): Promise<Record<string, unknown>[]> {
   if (store.length === 0) return []
-  const queryVec = await embedText(query, apiKey)
+  const [queryVec] = await embedBatch([query.slice(0, MAX_TEXT_CHARS)], apiKey)
   const scored = store.map(p => ({
     payload: p.payload,
     score: cosineSimilarity(queryVec, p.vector),
@@ -66,6 +79,15 @@ export async function retrieveContext(
 
 export function getEmbeddedCount(): number {
   return store.length
+}
+
+export function getStoreStats(): { total: number; bySource: Record<string, number> } {
+  const bySource: Record<string, number> = {}
+  for (const p of store) {
+    const src = String(p.payload.url ?? 'unknown')
+    bySource[src] = (bySource[src] ?? 0) + 1
+  }
+  return { total: store.length, bySource }
 }
 
 export function clearStore(): void {

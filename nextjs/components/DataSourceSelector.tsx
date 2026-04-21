@@ -1,8 +1,8 @@
 'use client'
 import { useState } from 'react'
-import { CheckCircle, Loader2, Upload } from 'lucide-react'
+import { CheckCircle, Loader2, Upload, AlertCircle } from 'lucide-react'
 import ResourceTable from './ResourceTable'
-import type { EC2Control, ComplianceRecord, AWSEnvironmentRecord, AWSCredentials } from '@/types'
+import type { EC2Control, ComplianceRecord, AWSEnvironmentRecord, AWSCredentials, EC2Instance } from '@/types'
 
 interface DataSourceSelectorProps {
   apiKey: string
@@ -11,6 +11,8 @@ interface DataSourceSelectorProps {
     controls: EC2Control[]
     compliance: ComplianceRecord[]
     environment: AWSEnvironmentRecord[]
+    instances?: EC2Instance[]
+    embeddedCount?: number
   }) => void
 }
 
@@ -20,12 +22,10 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
   const [status, setStatus] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // Mock data state
   const [controls, setControls] = useState<EC2Control[]>([])
   const [compliance, setCompliance] = useState<ComplianceRecord[]>([])
   const [environment, setEnvironment] = useState<AWSEnvironmentRecord[]>([])
 
-  // Live data state
   const [liveControls, setLiveControls] = useState(false)
   const [liveCompliance, setLiveCompliance] = useState(false)
   const [liveAws, setLiveAws] = useState(false)
@@ -37,16 +37,13 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
     if (!apiKey) { setError('Add your OpenAI API key first.'); return }
     setLoading(true)
     setError(null)
-    setStatus('Embedding mock data…')
+    setStatus('Fetching and embedding mock data…')
     try {
-      // Fetch the raw files to display in tables
       const [c, e, csvText] = await Promise.all([
         fetch('/data/aws_ec2_controls.json').then(r => r.json()),
         fetch('/data/aws_environment.json').then(r => r.json()),
         fetch('/data/cloudscape_report.csv').then(r => r.text()),
       ])
-
-      // Parse CSV
       const Papa = (await import('papaparse')).default
       const { data: comp } = Papa.parse<ComplianceRecord>(csvText, { header: true, skipEmptyLines: true })
 
@@ -54,18 +51,17 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
       setCompliance(comp)
       setEnvironment(e)
 
-      // Embed into vector store
       const res = await fetch('/api/embed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'mock', apiKey, reset: true }),
       })
-      const { count, error: err } = await res.json()
-      if (err) throw new Error(err)
-      setStatus(`✓ Embedded ${count} documents into vector store.`)
-      onDataLoaded({ controls: c, compliance: comp, environment: e })
-    } catch (e) {
-      setError(String(e))
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setStatus(`✓ Embedded ${json.count} documents into vector store.`)
+      onDataLoaded({ controls: c, compliance: comp, environment: e, embeddedCount: json.count })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
       setStatus(null)
     } finally {
       setLoading(false)
@@ -76,11 +72,15 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
-      const { controls: scraped, count, error: err } = await res.json()
-      if (err) throw new Error(err)
-      setLiveScrapeCount(count)
-      setControls(scraped)
+      const res = await fetch('/api/scrape', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+      setLiveScrapeCount(json.count)
+      setControls(json.controls)
       if (apiKey) {
         await fetch('/api/embed', {
           method: 'POST',
@@ -88,9 +88,9 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
           body: JSON.stringify({ type: 'mock', apiKey }),
         })
       }
-      onDataLoaded({ controls: scraped, compliance, environment })
-    } catch (e) {
-      setError(String(e))
+      onDataLoaded({ controls: json.controls, compliance, environment })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
@@ -99,6 +99,7 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
   async function loadCsvCompliance() {
     if (!csvFile || !apiKey) return
     setLoading(true)
+    setError(null)
     try {
       const text = await csvFile.text()
       const Papa = (await import('papaparse')).default
@@ -110,8 +111,8 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
         body: JSON.stringify({ type: 'csv', data: text, apiKey }),
       })
       onDataLoaded({ controls, compliance: comp, environment })
-    } catch (e) {
-      setError(String(e))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
@@ -130,10 +131,12 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credentials: awsCreds }),
       })
-      const { instances, alias, llmData, error: err } = await res.json()
-      if (err) throw new Error(err)
-      setLiveAwsAlias(alias ?? 'AWS account')
-      setEnvironment(llmData)
+      const json = await res.json()
+      if (json.error) throw new Error(json.error)
+
+      setLiveAwsAlias(json.alias ?? 'AWS account')
+      setEnvironment(json.llmData)
+
       if (apiKey) {
         await fetch('/api/embed', {
           method: 'POST',
@@ -141,9 +144,10 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
           body: JSON.stringify({ type: 'aws', credentials: awsCreds, apiKey }),
         })
       }
-      onDataLoaded({ controls, compliance, environment: llmData })
-    } catch (e) {
-      setError(String(e))
+      // Pass structured EC2Instance[] so topology graph doesn't need to regex-parse strings
+      onDataLoaded({ controls, compliance, environment: json.llmData, instances: json.instances })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setLoading(false)
     }
@@ -151,7 +155,6 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
 
   return (
     <div>
-      {/* Mode tabs */}
       <div className="flex gap-2 mb-4">
         {(['mock', 'live'] as const).map(m => (
           <button
@@ -175,6 +178,7 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
             {loading ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle size={15} />}
             Load Mock Data
           </button>
+          {!apiKey && <p className="mt-2 text-xs text-yellow-500">Add your OpenAI API key first.</p>}
         </div>
       )}
 
@@ -182,7 +186,6 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
         <div className="space-y-4">
           <p className="text-sm text-gray-400">Select data sources to load.</p>
 
-          {/* AWS Security Hub */}
           <div className="flex items-start gap-3">
             <input type="checkbox" id="cb-controls" checked={liveControls} onChange={e => setLiveControls(e.target.checked)} className="mt-1" />
             <div className="flex-1">
@@ -191,14 +194,13 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
               </label>
               {liveControls && (
                 <button onClick={loadLiveControls} disabled={loading} className="mt-2 flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-white disabled:opacity-50">
-                  {loading ? <Loader2 size={12} className="animate-spin" /> : null}
+                  {loading && <Loader2 size={12} className="animate-spin" />}
                   Fetch {liveScrapeCount > 0 ? `(${liveScrapeCount} controls loaded)` : ''}
                 </button>
               )}
             </div>
           </div>
 
-          {/* CloudScape CSV */}
           <div className="flex items-start gap-3">
             <input type="checkbox" id="cb-csv" checked={liveCompliance} onChange={e => setLiveCompliance(e.target.checked)} className="mt-1" />
             <div className="flex-1">
@@ -222,7 +224,6 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
             </div>
           </div>
 
-          {/* AWS Account */}
           <div className="flex items-start gap-3">
             <input type="checkbox" id="cb-aws" checked={liveAws} onChange={e => setLiveAws(e.target.checked)} className="mt-1" />
             <div className="flex-1">
@@ -231,7 +232,7 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
               </label>
               {liveAws && (
                 <button onClick={loadAwsData} disabled={loading} className="mt-2 flex items-center gap-1 text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-white disabled:opacity-50">
-                  {loading ? <Loader2 size={12} className="animate-spin" /> : null}
+                  {loading && <Loader2 size={12} className="animate-spin" />}
                   Fetch EC2 data {liveAwsAlias ? `(${liveAwsAlias})` : ''}
                 </button>
               )}
@@ -241,24 +242,16 @@ export default function DataSourceSelector({ apiKey, awsCreds, onDataLoaded }: D
       )}
 
       {status && <p className="mt-3 text-sm text-green-400">{status}</p>}
-      {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+      {error && (
+        <div className="mt-3 flex items-start gap-2 text-sm text-red-400 bg-red-950/30 border border-red-800/50 rounded-lg px-3 py-2">
+          <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
-      {/* Data tables */}
-      {controls.length > 0 && (
-        <div className="mt-4">
-          <ResourceTable title="EC2 Security Controls" data={controls} />
-        </div>
-      )}
-      {compliance.length > 0 && (
-        <div className="mt-2">
-          <ResourceTable title="CloudScape Compliance Report" data={compliance} />
-        </div>
-      )}
-      {environment.length > 0 && (
-        <div className="mt-2">
-          <ResourceTable title="AWS Environment" data={environment} />
-        </div>
-      )}
+      {controls.length > 0 && <div className="mt-4"><ResourceTable title="EC2 Security Controls" data={controls} /></div>}
+      {compliance.length > 0 && <div className="mt-2"><ResourceTable title="CloudScape Compliance Report" data={compliance} /></div>}
+      {environment.length > 0 && <div className="mt-2"><ResourceTable title="AWS Environment" data={environment} /></div>}
     </div>
   )
 }

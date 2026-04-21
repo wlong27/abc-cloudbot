@@ -12,6 +12,9 @@ interface SidebarProps {
   onAwsSecretAccessKeyChange: (v: string) => void
   awsSessionToken: string
   onAwsSessionTokenChange: (v: string) => void
+  awsRegion: string
+  onAwsRegionChange: (v: string) => void
+  regions: { value: string; label: string }[]
 }
 
 function SecretInput({ label, value, onChange, placeholder }: {
@@ -81,6 +84,19 @@ export default function Sidebar(props: SidebarProps) {
             <SecretInput label="Access Key ID" value={props.awsAccessKeyId} onChange={props.onAwsAccessKeyIdChange} />
             <SecretInput label="Secret Access Key" value={props.awsSecretAccessKey} onChange={props.onAwsSecretAccessKeyChange} />
             <SecretInput label="Session Token" value={props.awsSessionToken} onChange={props.onAwsSessionTokenChange} />
+
+            <div className="mb-3">
+              <label className="block text-xs font-medium text-gray-300 mb-1">AWS Region</label>
+              <select
+                value={props.awsRegion}
+                onChange={e => props.onAwsRegionChange(e.target.value)}
+                className="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+              >
+                {props.regions.map(r => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
         )}
       </div>
